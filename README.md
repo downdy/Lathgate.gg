@@ -1,16 +1,52 @@
 # Lathgate.gg
 
-A lightweight personal website, local network (LAN) hub, and Discord-integrated OBS stream alert server.
+A lightweight personal website, local network (LAN) hub, and Discord-integrated OBS stream alert server running on **Port 8080**.
 
 ## Overview
-Lathgate.gg combines a single-file web frontend with built-in themes, a shared guestbook, casual games, and a PowerShell system tray backend that handles Discord chat commands and OBS browser overlays.
+Lathgate.gg combines a single-file web frontend (`lathgategg.htm`) with a zero-dependency PowerShell system tray backend (`tray-server.ps1`). It hosts LAN utilities, casual multiplayer games, and a real-time Discord chat listener for OBS browser source alerts.
 
-## Key Components
-* **Frontend (`lathgategg.htm`):** Single-file web interface featuring custom SVG icons, local theme storage, and interactive guestbook/games.
-* **Stream Overlay (`overlay.html`):** Transparent OBS browser source responding to Discord triggers.
-* **Backend Server (`tray-server.ps1`):** PowerShell HTTP listener and Discord Gateway bot running via Windows system tray.
+## Features
+* **Frontend & Themes (`lathgategg.htm`):** Single-file web app with custom SVG icons, 6 built-in themes, custom color overrides, and per-device `localStorage` persistence.
+* **LAN Hub & Games:** Shared LAN Guestbook, LAN Clipboard, LAN File Share (up to 50 MB), Snake, Reaction Timer, and 2-player LAN Tic-Tac-Toe.
+* **Stream Alerts (`overlay.html`):** Transparent OBS browser source triggered by `!hydrate` and `!stretch` in Discord or manually from Dev Tools and the system tray.
+* **Persistent Cooldowns & Host Access Control:** Saves chat cooldown settings to `alerts.json` and lets the host PC approve or revoke which LAN devices can access Dev Tools (`access.json`).
 
-## Quick Setup Summary
-1. **Discord Bot:** Configure application token and intents, then add the token to `tray-server.ps1`.
-2. **Network & Port 80:** Set Windows network to Private, reserve Port 80 via `netsh`, and configure mDNS/Bonjour.
-3. **Launch:** Run `Start lathgate.bat` to initiate the system tray server and access `http://lathgate.local`.
+## File Structure
+* `lathgategg.htm` — Main web interface and Dev Tools dashboard.
+* `overlay.html` — Transparent OBS alert overlay served at `/overlay`.
+* `tray-server.ps1` — PowerShell HTTP server (`Port 8080`), Discord WebSocket bot, and Windows system tray controller.
+* `Start lathgate.bat` — Launcher script to start the tray server cleanly.
+* `token.txt` — Local file storing your Discord bot token (ignored by Git).
+
+## Setup & Installation
+
+### 1. Discord Bot Token
+1. Enable **Message Content Intent** under **Privileged Gateway Intents** in the [Discord Developer Portal](https://discord.com).
+2. Create a plain text file named `token.txt` in the project folder and paste your bot token inside (or run the server once to auto-generate `token.txt`).
+
+### 2. Windows Port 8080 & Firewall Setup (Run Once as Admin)
+Open **Command Prompt as Administrator** and run:
+```cmd
+netsh http add urlacl url=http://+:8080/ user=Everyone
+netsh advfirewall firewall add rule name="Lathgate Port 8080" dir=in action=allow protocol=TCP localport=8080 profile=any
+```
+
+### 3. Launch & Connect
+1. Double-click **`Start lathgate.bat`** to launch the server in your Windows System Tray.
+2. **Host PC:** Open `http://lathgate.local:8080` or `http://localhost:8080`.
+3. **Mobile / LAN Devices:** Open your PC's LAN IP URL shown in the tray menu (e.g., `http://192.168.1.x:8080/`).
+4. **OBS Browser Source:** Set the URL to `http://localhost:8080/overlay` (or `http://lathgate.local`).
+
+## Recommended `.gitignore`
+Keep your bot token and local runtime data out of Git commits:
+```text
+token.txt
+alerts.json
+access.json
+clip.json
+guestbook.json
+scores.json
+ttt.json
+server-error.log
+shared/
+```
