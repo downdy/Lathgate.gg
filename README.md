@@ -7,9 +7,10 @@ Lathgate.gg combines a single-file web frontend (`lathgategg.htm`) with a zero-d
 
 ## Features
 * **Frontend & Themes (`lathgategg.htm`):** Single-file web app with custom SVG icons, 6 built-in themes, custom color overrides, and per-device `localStorage` persistence.
-* **LAN Hub & Games:** Shared LAN Guestbook, LAN Clipboard, LAN File Share (up to 50 MB), Snake, Reaction Timer, and 2-player LAN Tic-Tac-Toe.
+* **LAN Hub & Games:** Shared LAN Guestbook, LAN Clipboard, LAN File Share (up to 50 MB), Snake, Reaction Timer, and 2-player LAN Tic-Tac-Toe, with 3-way synced usernames across Guestbook, Games, and Stream Alerts.
 * **Stream Alerts (`overlay.html`):** Transparent OBS browser source triggered by `!hydrate` and `!stretch` in Discord or manually from Dev Tools and the system tray.
-* **Persistent Cooldowns & Host Access Control:** Saves chat cooldown settings to `alerts.json` and lets the host PC approve or revoke which LAN devices can access Dev Tools (`access.json`).
+* **Discord Channel Lock & Persistent Cooldowns:** Restricts chat triggers to a specific Discord Channel ID (or listens across all channels when left blank) and saves cooldown and channel settings to `alerts.json`.
+* **Host-Controlled Device Access:** Lets the host PC approve or revoke which LAN devices can unlock Dev Tools (`access.json`), even if they know the PIN.
 
 ## File Structure
 * `lathgategg.htm` — Main web interface and Dev Tools dashboard.
