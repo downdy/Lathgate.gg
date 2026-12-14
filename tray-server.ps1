@@ -1,29 +1,39 @@
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 
-$BotToken = " bot token here "
+$tokenFile = Join-Path $PWD.Path "token.txt"
+$BotToken = if (Test-Path $tokenFile) {
+  ([IO.File]::ReadAllText($tokenFile, [Text.Encoding]::UTF8)).Trim()
+} else {
+  [IO.File]::WriteAllText($tokenFile, "PASTE_YOUR_DISCORD_BOT_TOKEN_HERE", [Text.Encoding]::UTF8)
+  "PASTE_YOUR_DISCORD_BOT_TOKEN_HERE"
+}
 
 $alFile = Join-Path $PWD.Path "alerts.json"
 $initCd = 60
+$initCh = ""
 if (Test-Path $alFile) {
   try {
     $alObj = [IO.File]::ReadAllText($alFile, [Text.Encoding]::UTF8) | ConvertFrom-Json
     if ($null -ne $alObj.cooldown) { $initCd = [int]$alObj.cooldown }
+    if ($null -ne $alObj.channelId) { $initCh = $alObj.channelId.ToString().Trim() }
   } catch {}
 } else {
-  [IO.File]::WriteAllText($alFile, '{"cooldown":60}', [Text.Encoding]::UTF8)
+  [IO.File]::WriteAllText($alFile, '{"cooldown":60,"channelId":""}', [Text.Encoding]::UTF8)
 }
 
 $sharedState = [hashtable]::Synchronized(@{
-  id       = 0
-  user     = ""
-  type     = "hydrate"
-  cooldown = $initCd
-  running  = $true
+  id        = 0
+  user      = ""
+  type      = "hydrate"
+  cooldown  = $initCd
+  channelId = $initCh
+  seen      = @{}
+  running   = $true
 })
 
 $h = New-Object System.Net.HttpListener
-$h.Prefixes.Add("http://+:80/")
+$h.Prefixes.Add("http://+:8080/")
 $h.Start()
 
 $rs = [runspacefactory]::CreateRunspace()
@@ -40,6 +50,7 @@ $ps.Runspace = $rs
   $tttFile = Join-Path $dir "ttt.json"
   $clipFile = Join-Path $dir "clip.json"
   $alFile = Join-Path $dir "alerts.json"
+  $accFile = Join-Path $dir "access.json"
   $shDir = Join-Path $dir "shared"
   $errFile = Join-Path $dir "server-error.log"
   $tttInit = '{"board":["","","","","","","","",""],"turn":"X","pX":"","pO":"","winner":""}'
@@ -47,14 +58,23 @@ $ps.Runspace = $rs
   if (-not (Test-Path $scFile)) { [IO.File]::WriteAllText($scFile, '{"snake":{"name":"--","val":0},"react":{"name":"--","val":9999}}', [Text.Encoding]::UTF8) }
   if (-not (Test-Path $tttFile)) { [IO.File]::WriteAllText($tttFile, $tttInit, [Text.Encoding]::UTF8) }
   if (-not (Test-Path $clipFile)) { [IO.File]::WriteAllText($clipFile, '{"text":"","time":""}', [Text.Encoding]::UTF8) }
-  if (-not (Test-Path $alFile)) { [IO.File]::WriteAllText($alFile, '{"cooldown":60}', [Text.Encoding]::UTF8) }
+  if (-not (Test-Path $alFile)) { [IO.File]::WriteAllText($alFile, '{"cooldown":60,"channelId":""}', [Text.Encoding]::UTF8) }
+  if (-not (Test-Path $accFile)) { [IO.File]::WriteAllText($accFile, '{"mode":"whitelist","allowed":[]}', [Text.Encoding]::UTF8) }
   if (-not (Test-Path $shDir)) { [void](New-Item -ItemType Directory -Path $shDir) }
+  $hostIps = @("127.0.0.1", "::1") + @(Get-NetIPAddress -ErrorAction SilentlyContinue | ForEach-Object { ($_.IPAddress -split '%')[0] })
 
   while ($h.IsListening) {
     try {
       $c = $h.GetContext()
       $u = $c.Request.Url.LocalPath.TrimStart('/')
       $c.Response.Headers.Add("Access-Control-Allow-Origin", "*")
+      $c.Response.KeepAlive = $false
+
+      $clientIp = ($c.Request.RemoteEndPoint.Address.ToString() -split '%')[0]
+      if ($clientIp.StartsWith("::ffff:")) { $clientIp = $clientIp.Substring(7) }
+      $ua = [string]$c.Request.UserAgent
+      $devLabel = if ($ua -match "iPhone") { "iPhone" } elseif ($ua -match "iPad") { "iPad" } elseif ($ua -match "Android") { "Android" } elseif ($ua -match "Mac") { "Mac" } elseif ($ua -match "Windows") { "Windows PC" } else { "Device" }
+      $sharedState.seen[$clientIp] = @{ ip = $clientIp; label = $devLabel; last = (Get-Date -Format "h:mm tt") }
 
       if ($u -eq "api/water") {
         if ($c.Request.HttpMethod -eq "POST") {
@@ -65,9 +85,10 @@ $ps.Runspace = $rs
           if ($body) {
             try { $inData = $body | ConvertFrom-Json } catch {}
           }
-          if ($inData -and $null -ne $inData.cooldown) {
-            $sharedState.cooldown = [int]$inData.cooldown
-            $alOut = @{ cooldown = $sharedState.cooldown } | ConvertTo-Json -Compress
+          if ($inData -and ($null -ne $inData.cooldown -or $null -ne $inData.channelId)) {
+            if ($null -ne $inData.cooldown) { $sharedState.cooldown = [int]$inData.cooldown }
+            if ($null -ne $inData.channelId) { $sharedState.channelId = $inData.channelId.ToString().Trim() }
+            $alOut = @{ cooldown = $sharedState.cooldown; channelId = $sharedState.channelId } | ConvertTo-Json -Compress
             [IO.File]::WriteAllText($alFile, $alOut, [Text.Encoding]::UTF8)
           } else {
             $who = if ($inData -and $inData.user) { $inData.user.ToString().Trim() } else { "Stream Host" }
@@ -77,8 +98,44 @@ $ps.Runspace = $rs
             $sharedState.id++
           }
         }
-        $waterJson = @{ id = $sharedState.id; user = $sharedState.user; type = $sharedState.type; cooldown = $sharedState.cooldown } | ConvertTo-Json -Compress
+        $waterJson = @{ id = $sharedState.id; user = $sharedState.user; type = $sharedState.type; cooldown = $sharedState.cooldown; channelId = $sharedState.channelId } | ConvertTo-Json -Compress
         $out = [Text.Encoding]::UTF8.GetBytes($waterJson)
+        $c.Response.ContentType = "application/json; charset=utf-8"
+        $c.Response.ContentLength64 = $out.Length
+        $c.Response.OutputStream.Write($out, 0, $out.Length)
+      } elseif ($u -eq "api/access") {
+        $isHost = $hostIps -contains $clientIp
+        $acc = [IO.File]::ReadAllText($accFile, [Text.Encoding]::UTF8) | ConvertFrom-Json
+
+        if ($c.Request.HttpMethod -eq "POST" -and $isHost) {
+          $sr = New-Object IO.StreamReader($c.Request.InputStream, [Text.Encoding]::UTF8)
+          $body = $sr.ReadToEnd()
+          $sr.Close()
+          $inAcc = $body | ConvertFrom-Json
+          if ($inAcc.mode) { $acc.mode = $inAcc.mode.ToString() }
+          if ($inAcc.addIp) {
+            $ip = $inAcc.addIp.ToString().Trim()
+            if ($ip -ne "" -and ($acc.allowed -notcontains $ip)) { $acc.allowed = @($acc.allowed) + $ip }
+          }
+          if ($inAcc.removeIp) {
+            $ip = $inAcc.removeIp.ToString().Trim()
+            $acc.allowed = @($acc.allowed | Where-Object { $_ -ne $ip })
+          }
+          $accOut = ConvertTo-Json -InputObject $acc -Depth 3 -Compress
+          [IO.File]::WriteAllText($accFile, $accOut, [Text.Encoding]::UTF8)
+        }
+
+        $canDev = $isHost -or ($acc.mode -eq "all") -or ($acc.mode -eq "whitelist" -and ($acc.allowed -contains $clientIp))
+        $recentList = @($sharedState.seen.Values | Where-Object { $hostIps -notcontains $_.ip })
+        $respObj = @{
+          yourIp  = $clientIp
+          isHost  = $isHost
+          canDev  = $canDev
+          mode    = $acc.mode
+          allowed = @($acc.allowed)
+          recent  = @($recentList)
+        }
+        $out = [Text.Encoding]::UTF8.GetBytes(($respObj | ConvertTo-Json -Depth 4 -Compress))
         $c.Response.ContentType = "application/json; charset=utf-8"
         $c.Response.ContentLength64 = $out.Length
         $c.Response.OutputStream.Write($out, 0, $out.Length)
@@ -339,8 +396,10 @@ $botPs.Runspace = $botRs
             } elseif ($Payload.op -eq 0 -and $Payload.t -eq "MESSAGE_CREATE") {
               $Content = $Payload.d.content.Trim().ToLower()
               $IsBot = $Payload.d.author.bot
+              $MsgCh = [string]$Payload.d.channel_id
+              $AllowedCh = [string]$sharedState.channelId
 
-              if (-not $IsBot -and ($Content -eq "!hydrate" -or $Content -eq "!stretch")) {
+              if (-not $IsBot -and ($AllowedCh -eq "" -or $MsgCh -eq $AllowedCh) -and ($Content -eq "!hydrate" -or $Content -eq "!stretch")) {
                 $cmd = $Content.TrimStart('!')
                 $now = [DateTime]::UtcNow
                 if (($now - $lastTrigger[$cmd]).TotalSeconds -ge [int]$sharedState.cooldown) {
@@ -378,8 +437,8 @@ $lanIp = (Get-NetIPConfiguration -ErrorAction SilentlyContinue |
   ForEach-Object { $_.IPv4Address.IPAddress } |
   Select-Object -First 1)
 if (-not $lanIp) { $lanIp = "127.0.0.1" }
-$ipUrl = "http://$lanIp/"
-$localUrl = "http://lathgate.local"
+$ipUrl = "http://$($lanIp):8080/"
+$localUrl = "http://lathgate.local:8080"
 $overlayUrl = "http://lathgate.local"
 
 $tray = New-Object System.Windows.Forms.NotifyIcon
